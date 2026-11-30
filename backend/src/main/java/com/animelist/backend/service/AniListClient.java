@@ -248,7 +248,7 @@ public class AniListClient {
                     }
                   }
                 }
-                recommendations(page: 1, perPage: 25, sort: RATING_DESC) {
+                recommendations(page: 1, perPage: 50, sort: RATING_DESC) {
                   nodes {
                     rating
                     mediaRecommendation {
@@ -262,6 +262,23 @@ public class AniListClient {
                       relations { edges { node { id } } }
                     }
                   }
+                }
+              }
+            }
+            """;
+
+    private static final String SIMILAR_MEDIA_FALLBACK_QUERY = """
+            query SimilarMediaFallback($type: MediaType!, $genres: [String], $tags: [String]) {
+              Page(page: 1, perPage: 50) {
+                media(type: $type, genre_in: $genres, tag_in: $tags, sort: [SCORE_DESC, POPULARITY_DESC]) {
+                  id type format countryOfOrigin isAdult
+                  title { romaji english native }
+                  coverImage { large }
+                  genres
+                  startDate { year }
+                  episodes chapters volumes status season seasonYear
+                  tags { name rank isMediaSpoiler }
+                  relations { edges { node { id } } }
                 }
               }
             }
@@ -650,15 +667,10 @@ public class AniListClient {
                         tag -> asString(tag.get("name")).toLowerCase(java.util.Locale.ROOT),
                         tag -> asInteger(tag.get("rank")), Math::max));
 
-        return asList(asMap(source.get("recommendations")).get("nodes")).stream()
+        java.util.List<SimilarMediaResponse> recommendations = asList(asMap(source.get("recommendations")).get("nodes")).stream()
                 .map(this::asMap)
                 .map(node -> new SimilarCandidate(node, asMap(node.get("mediaRecommendation"))))
-                .filter(candidate -> !candidate.media().isEmpty())
-                .filter(candidate -> includeAdult || !Boolean.TRUE.equals(candidate.media().get("isAdult")))
-                .filter(candidate -> enumValue(MediaType.class, asString(candidate.media().get("type"))) == sourceType)
-                .filter(candidate -> !franchiseIds.contains(asInteger(candidate.media().get("id"))))
-                .filter(candidate -> !candidateLinksTo(candidate.media(), franchiseIds))
-                .filter(candidate -> !sameFranchiseTitle(sourceTitles, asMap(candidate.media().get("title"))))
+                .filter(candidate -> isValidSimilarCandidate(candidate, sourceType, includeAdult, franchiseIds, sourceTitles))
                 .map(candidate -> toSimilarResponse(candidate, sourceGenres, sourceTags))
                 .sorted(java.util.Comparator
                         .comparingInt(SimilarScored::score).reversed()
@@ -666,6 +678,50 @@ public class AniListClient {
                 .map(SimilarScored::response)
                 .limit(8)
                 .toList();
+
+        if (recommendations.size() >= 8 || sourceType == null) return recommendations;
+
+        java.util.List<String> fallbackGenres = asList(source.get("genres")).stream()
+                .map(String::valueOf).filter(value -> !value.isBlank()).limit(3).toList();
+        java.util.List<String> fallbackTags = asList(source.get("tags")).stream().map(this::asMap)
+                .filter(tag -> !Boolean.TRUE.equals(tag.get("isMediaSpoiler")))
+                .filter(tag -> asInteger(tag.get("rank")) != null && asInteger(tag.get("rank")) >= 60)
+                .sorted(java.util.Comparator.comparingInt((Map<String, Object> tag) -> asInteger(tag.get("rank"))).reversed())
+                .map(tag -> asString(tag.get("name"))).filter(java.util.Objects::nonNull).limit(3).toList();
+        if (fallbackGenres.isEmpty() && fallbackTags.isEmpty()) return recommendations;
+
+        Map<String, Object> fallbackVariables = new LinkedHashMap<>();
+        fallbackVariables.put("type", sourceType.name());
+        fallbackVariables.put("genres", fallbackGenres.isEmpty() ? null : fallbackGenres);
+        fallbackVariables.put("tags", fallbackGenres.isEmpty() && !fallbackTags.isEmpty() ? fallbackTags : null);
+        Map<String, Object> fallbackPage = asMap(execute(SIMILAR_MEDIA_FALLBACK_QUERY, fallbackVariables).get("Page"));
+        java.util.Set<Integer> selectedIds = recommendations.stream().map(item -> item.media().anilistId())
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        java.util.List<SimilarMediaResponse> fallback = asList(fallbackPage.get("media")).stream()
+                .map(this::asMap)
+                .map(media -> new SimilarCandidate(Map.of("rating", 0), media))
+                .filter(candidate -> !selectedIds.contains(asInteger(candidate.media().get("id"))))
+                .filter(candidate -> isValidSimilarCandidate(candidate, sourceType, includeAdult, franchiseIds, sourceTitles))
+                .map(candidate -> toSimilarResponse(candidate, sourceGenres, sourceTags))
+                .sorted(java.util.Comparator
+                        .comparingInt(SimilarScored::score).reversed()
+                        .thenComparing(item -> item.response().media().title(), java.util.Comparator.nullsLast(String::compareToIgnoreCase)))
+                .map(SimilarScored::response)
+                .limit(8 - recommendations.size())
+                .toList();
+        java.util.List<SimilarMediaResponse> combined = new java.util.ArrayList<>(recommendations);
+        combined.addAll(fallback);
+        return java.util.List.copyOf(combined);
+    }
+
+    private boolean isValidSimilarCandidate(SimilarCandidate candidate, MediaType sourceType, boolean includeAdult,
+            java.util.Set<Integer> franchiseIds, Map<String, Object> sourceTitles) {
+        return !candidate.media().isEmpty()
+                && (includeAdult || !Boolean.TRUE.equals(candidate.media().get("isAdult")))
+                && enumValue(MediaType.class, asString(candidate.media().get("type"))) == sourceType
+                && !franchiseIds.contains(asInteger(candidate.media().get("id")))
+                && !candidateLinksTo(candidate.media(), franchiseIds)
+                && !sameFranchiseTitle(sourceTitles, asMap(candidate.media().get("title")));
     }
 
     private SimilarScored toSimilarResponse(SimilarCandidate candidate, java.util.Set<String> sourceGenres,

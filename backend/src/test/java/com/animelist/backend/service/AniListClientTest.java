@@ -5,6 +5,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
@@ -243,7 +245,7 @@ class AniListClientTest {
 
     @Test
     void similarMediaExcludesExtendedFranchiseWithoutRejectingUnrelatedTitles() throws Exception {
-        AtomicReference<String> requestBody = new AtomicReference<>();
+        var requestBodies = new CopyOnWriteArrayList<String>();
         String response = """
                 {"data":{"Media":{
                   "id":1,"type":"ANIME","title":{"romaji":"Dragon Ball Super: Beerus"},"genres":["Action"],"tags":[],
@@ -259,11 +261,50 @@ class AniListClientTest {
                 }}}
                 """;
 
-        withResponse(response, requestBody, client -> {
+        withResponses(List.of(response, response), requestBodies, client -> {
             var results = client.getSimilarMedia(1, false);
             assertEquals(1, results.size());
             assertEquals("Blue Dragon", results.get(0).media().title());
-            assertTrue(requestBody.get().contains("relations { edges { node { id } } }"));
+            assertTrue(requestBodies.get(0).contains("relations { edges { node { id } } }"));
+            assertTrue(requestBodies.get(0).contains("recommendations(page: 1, perPage: 50"));
+        });
+    }
+
+    @Test
+    void similarMediaBackfillsFilteredFranchiseResultsUpToEight() throws Exception {
+        String recommendations = """
+                {"data":{"Media":{
+                  "id":1,"type":"ANIME","title":{"romaji":"Dragon Ball Super: Beerus"},
+                  "genres":["Action","Adventure"],
+                  "tags":[{"name":"Martial Arts","rank":94,"isMediaSpoiler":false}],
+                  "relations":{"edges":[{"node":{"id":2,"relations":{"edges":[{"node":{"id":3}}]}}}]},
+                  "recommendations":{"nodes":[
+                    {"rating":120,"mediaRecommendation":{"id":2,"type":"ANIME","isAdult":false,"title":{"romaji":"Dragon Ball"},"relations":{"edges":[]}}},
+                    {"rating":100,"mediaRecommendation":{"id":10,"type":"ANIME","isAdult":false,"title":{"romaji":"Naruto: Shippuden"},"genres":["Action"],"tags":[],"relations":{"edges":[]}}}
+                  ]}
+                }}}
+                """;
+        String fallback = """
+                {"data":{"Page":{"media":[
+                  {"id":1,"type":"ANIME","isAdult":false,"title":{"romaji":"Dragon Ball Super: Beerus"},"relations":{"edges":[]}},
+                  {"id":3,"type":"ANIME","isAdult":false,"title":{"romaji":"Dragon Ball Z"},"relations":{"edges":[]}},
+                  {"id":11,"type":"ANIME","isAdult":false,"title":{"romaji":"One Piece"},"genres":["Action","Adventure"],"tags":[],"relations":{"edges":[]}},
+                  {"id":12,"type":"ANIME","isAdult":false,"title":{"romaji":"Hunter x Hunter"},"genres":["Action","Adventure"],"tags":[],"relations":{"edges":[]}},
+                  {"id":13,"type":"ANIME","isAdult":false,"title":{"romaji":"Bleach"},"genres":["Action"],"tags":[],"relations":{"edges":[]}},
+                  {"id":14,"type":"ANIME","isAdult":false,"title":{"romaji":"Yu Yu Hakusho"},"genres":["Action"],"tags":[],"relations":{"edges":[]}},
+                  {"id":15,"type":"ANIME","isAdult":false,"title":{"romaji":"My Hero Academia"},"genres":["Action"],"tags":[],"relations":{"edges":[]}},
+                  {"id":16,"type":"ANIME","isAdult":false,"title":{"romaji":"Jujutsu Kaisen"},"genres":["Action"],"tags":[],"relations":{"edges":[]}},
+                  {"id":17,"type":"ANIME","isAdult":false,"title":{"romaji":"Demon Slayer"},"genres":["Action"],"tags":[],"relations":{"edges":[]}}
+                ]}}}
+                """;
+        var requestBodies = new CopyOnWriteArrayList<String>();
+
+        withResponses(List.of(recommendations, fallback), requestBodies, client -> {
+            var results = client.getSimilarMedia(1, false);
+            assertEquals(8, results.size());
+            assertTrue(results.stream().noneMatch(item -> item.media().title().startsWith("Dragon Ball")));
+            assertEquals(2, requestBodies.size());
+            assertTrue(requestBodies.get(1).contains("SimilarMediaFallback"));
         });
     }
 
@@ -277,6 +318,31 @@ class AniListClientTest {
         server.createContext("/", exchange -> {
             requestBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] response = responseBody.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var client = new AniListClient(
+                    "http://127.0.0.1:" + server.getAddress().getPort(),
+                    Duration.ofSeconds(1),
+                    Duration.ofSeconds(1));
+            assertion.accept(client);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static void withResponses(List<String> responseBodies, List<String> requestBodies,
+            ThrowingConsumer<AniListClient> assertion) throws Exception {
+        var responseIndex = new AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            requestBodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            int index = Math.min(responseIndex.getAndIncrement(), responseBodies.size() - 1);
+            byte[] response = responseBodies.get(index).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, response.length);
             exchange.getResponseBody().write(response);
