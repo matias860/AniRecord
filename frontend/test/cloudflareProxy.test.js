@@ -111,3 +111,58 @@ test('returns a stable service-unavailable response when the backend cannot be r
     errors: {},
   })
 })
+
+test('caches only successful public AniList reads at the edge', async (t) => {
+  const originalFetch = globalThis.fetch
+  const originalCaches = globalThis.caches
+  t.after(() => {
+    globalThis.fetch = originalFetch
+    if (originalCaches === undefined) delete globalThis.caches
+    else globalThis.caches = originalCaches
+  })
+
+  const entries = new Map()
+  globalThis.caches = { default: {
+    match: async (request) => entries.get(request.url)?.clone(),
+    put: async (request, response) => entries.set(request.url, response.clone()),
+  } }
+  let fetches = 0
+  globalThis.fetch = async () => {
+    fetches += 1
+    return Response.json({ results: [{ id: 1 }] })
+  }
+
+  const request = new Request('https://anirecord.com.ar/api/anilist/catalog?type=ANIME&page=1')
+  const first = await proxyApiRequest(request, env)
+  const second = await proxyApiRequest(request, env)
+
+  assert.equal(fetches, 1)
+  assert.equal(first.headers.get('X-AniRecord-Cache'), 'MISS')
+  assert.equal(second.headers.get('X-AniRecord-Cache'), 'HIT')
+  assert.match(first.headers.get('Cache-Control'), /s-maxage=120/)
+  assert.deepEqual(await second.json(), { results: [{ id: 1 }] })
+})
+
+test('never edge-caches authenticated or user-specific requests', async (t) => {
+  const originalFetch = globalThis.fetch
+  const originalCaches = globalThis.caches
+  t.after(() => {
+    globalThis.fetch = originalFetch
+    if (originalCaches === undefined) delete globalThis.caches
+    else globalThis.caches = originalCaches
+  })
+
+  let cacheWrites = 0
+  globalThis.caches = { default: {
+    match: async () => null,
+    put: async () => { cacheWrites += 1 },
+  } }
+  globalThis.fetch = async () => Response.json({ status: 'ok' })
+
+  await proxyApiRequest(new Request('https://anirecord.com.ar/api/library'), env)
+  await proxyApiRequest(new Request('https://anirecord.com.ar/api/anilist/catalog?type=ANIME', {
+    headers: { Authorization: 'Bearer private' },
+  }), env)
+
+  assert.equal(cacheWrites, 0)
+})

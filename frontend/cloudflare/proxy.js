@@ -9,8 +9,16 @@ const DIRECT_OAUTH_PATHS = new Set([
   '/api/auth/login', '/api/auth/connect',
   '/api/anilist/oauth/login', '/api/anilist/oauth/connect',
 ])
+const LONG_CACHE_PATHS = [
+  /^\/api\/anilist\/media\/\d+(?:\/similar)?$/,
+  /^\/api\/anilist\/(?:characters|staff)\/\d+$/,
+  /^\/api\/anilist\/catalog\/(?:categories|genres)$/,
+]
+const SHORT_CACHE_PATHS = [
+  /^\/api\/anilist\/(?:catalog|search|global-search|season(?:\/current)?)$/,
+]
 
-export async function proxyApiRequest(request, env) {
+export async function proxyApiRequest(request, env, waitUntil) {
   const incomingUrl = new URL(request.url)
   if (!incomingUrl.pathname.startsWith('/api/')) return jsonError(404, 'Ruta no encontrada')
 
@@ -27,6 +35,14 @@ export async function proxyApiRequest(request, env) {
   const upstreamUrl = new URL(`${incomingUrl.pathname}${incomingUrl.search}`, backendOrigin)
   if (request.method === 'GET' && DIRECT_OAUTH_PATHS.has(incomingUrl.pathname)) {
     return secureResponse(Response.redirect(upstreamUrl, 307), 'private, no-store, max-age=0')
+  }
+
+  const cacheTtl = edgeCacheTtl(request, incomingUrl.pathname)
+  const edgeCache = globalThis.caches?.default
+  const cacheKey = cacheTtl && edgeCache ? new Request(incomingUrl.toString(), { method: 'GET' }) : null
+  if (cacheKey && !request.headers.get('Cache-Control')?.includes('no-cache')) {
+    const cached = await edgeCache.match(cacheKey)
+    if (cached) return withCacheStatus(cached, 'HIT')
   }
 
   const headers = new Headers(request.headers)
@@ -61,7 +77,34 @@ export async function proxyApiRequest(request, env) {
     statusText: upstream.statusText,
     headers: responseHeaders,
   })
-  return secureResponse(response)
+  let secured = secureResponse(response)
+  if (cacheKey && upstream.status === 200 && !responseHeaders.has('set-cookie')) {
+    secured = withPublicCache(secured, cacheTtl)
+    const write = edgeCache.put(cacheKey, secured.clone())
+    if (typeof waitUntil === 'function') waitUntil(write)
+    else await write
+    return withCacheStatus(secured, 'MISS')
+  }
+  return secured
+}
+
+function edgeCacheTtl(request, path) {
+  if (request.method !== 'GET' || request.headers.has('Authorization')) return 0
+  if (LONG_CACHE_PATHS.some((pattern) => pattern.test(path))) return 10 * 60
+  if (SHORT_CACHE_PATHS.some((pattern) => pattern.test(path))) return 2 * 60
+  return 0
+}
+
+function withPublicCache(response, ttl) {
+  const headers = new Headers(response.headers)
+  headers.set('Cache-Control', `public, max-age=30, s-maxage=${ttl}, stale-while-revalidate=${ttl * 3}`)
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+}
+
+function withCacheStatus(response, status) {
+  const headers = new Headers(response.headers)
+  headers.set('X-AniRecord-Cache', status)
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
 }
 
 function copyResponseHeaders(source) {

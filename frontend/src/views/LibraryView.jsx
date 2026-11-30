@@ -1,6 +1,6 @@
 import { formatsFor } from '../lib/mediaFormats.js'
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
-import { Library, Search, SlidersHorizontal, X } from 'lucide-react'
+import { Library, SlidersHorizontal, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useDispatch, useSelector } from 'react-redux'
 import { useSearchParams } from 'react-router-dom'
@@ -10,9 +10,11 @@ import PageState from '../components/common/PageState.jsx'
 import StyledSelect from '../components/common/StyledSelect.jsx'
 import GenreMultiSelect from '../components/common/GenreMultiSelect.jsx'
 import MediaTypeSwitch from '../components/common/MediaTypeSwitch.jsx'
+import FilterSearchField from '../components/common/FilterSearchField.jsx'
 import {
   fetchLibrary,
   incrementProgress,
+  resetLibraryAdvancedFilters,
   resetLibraryFilters,
   setLibraryFilter,
   setLibraryMediaType,
@@ -144,6 +146,7 @@ export default function LibraryView() {
     return labels
   }, [filters.search, mediaType, selectedCountry, selectedFormat, selectedGenres, selectedReleaseStatus, selectedScore, selectedSeason, selectedYear])
   const removeFilter = ({ key, value }) => updateFilter(key)(key === 'genre' ? selectedGenres.filter((genre) => genre !== value) : '')
+  const advancedFilterCount = activeFilters.filter((filter) => filter.key !== 'search').length
 
   if ((status === 'idle' || status === 'loading') && !items.length) return <PageState fullPage loading />
 
@@ -151,12 +154,12 @@ export default function LibraryView() {
     <>
       <div className="page-title">
         <div><span className="eyebrow">Colección personal</span><h1><Library /> Mi biblioteca</h1><p>Sigue tu progreso sin perder el hilo.</p></div>
-        <div className="library-heading-actions"><MediaTypeSwitch value={mediaType} onChange={(nextType) => dispatch(setLibraryMediaType(nextType))} ariaLabel="Cambiar tipo de biblioteca" /><button className="library-filter-toggle" type="button" aria-expanded={filtersOpen} aria-controls="library-filters" onClick={() => setFiltersOpen((open) => !open)}><SlidersHorizontal /> Filtros{activeFilters.length ? <span>{activeFilters.length}</span> : null}</button></div>
+        <div className="library-heading-actions"><MediaTypeSwitch value={mediaType} onChange={(nextType) => dispatch(setLibraryMediaType(nextType))} ariaLabel="Cambiar tipo de biblioteca" /><FilterSearchField className="library-search library-mobile-search mobile-filter-search" label="Buscar títulos en mi biblioteca" value={filters.search ?? ''} onChange={updateFilter('search')} /><button className="library-filter-toggle" type="button" aria-expanded={filtersOpen} aria-controls="library-filters" onClick={() => setFiltersOpen((open) => !open)}><SlidersHorizontal /> Filtros{advancedFilterCount ? <span>{advancedFilterCount}</span> : null}</button></div>
       </div>
       {filtersOpen && <button className="library-filter-backdrop" type="button" aria-label="Cerrar filtros" onClick={() => setFiltersOpen(false)} />}
       <motion.div id="library-filters" className={`library-advanced-filters${filtersOpen ? ' open' : ''}`} key={mediaType} initial={{ opacity: 0, x: mediaType === 'ANIME' ? -14 : 14 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: .25, ease: 'easeOut' }}>
         <div className="library-filter-sheet-heading"><div><span className="eyebrow">Biblioteca</span><strong>Filtrar resultados</strong></div><button type="button" onClick={() => setFiltersOpen(false)} aria-label="Cerrar filtros"><X /></button></div>
-        <label className="library-search" data-field-label="Buscar"><Search /><input aria-label="Buscar títulos en mi biblioteca" value={filters.search ?? ''} onChange={(event) => updateFilter('search')(event.target.value)} placeholder="Título..." /></label>
+        <FilterSearchField className="library-search desktop-filter-search" label="Buscar títulos en mi biblioteca" value={filters.search ?? ''} onChange={updateFilter('search')} />
         <StyledSelect ariaLabel="Año de la biblioteca" fieldLabel="Año" value={filters.year ?? ''} onChange={updateFilter('year')} options={[{ value: '', label: 'Todos' }, ...availableYears.map((year) => ({ value: String(year), label: String(year) }))]} />
         {mediaType === 'ANIME' && <StyledSelect ariaLabel="Temporada de la biblioteca" fieldLabel="Temporada" value={filters.season ?? ''} onChange={updateFilter('season')} options={[{ value: '', label: 'Todas' }, ...seasons.map(([value, label]) => ({ value, label }))]} />}
         <GenreMultiSelect genres={[...categories.genres, 'Yuri']} value={filters.genre ?? []} onChange={updateFilter('genre')} />
@@ -164,7 +167,7 @@ export default function LibraryView() {
         <StyledSelect ariaLabel="Formato de la biblioteca" fieldLabel="Formato" value={filters.format ?? ''} onChange={updateFilter('format')} options={formatsFor(mediaType)} />
         <StyledSelect ariaLabel="Estado de emisión de la biblioteca" fieldLabel="Emisión" value={filters.releaseStatus ?? ''} onChange={updateFilter('releaseStatus')} options={[{ value: '', label: 'Todas' }, ...releaseStatuses.map(([value, label]) => ({ value, label }))]} />
         <label className="library-score-range"><span>Puntaje <b>{Number(filters.score) ? filters.score : 'Todos'}</b></span><input type="range" min="0" max="10" step="1" value={Number(filters.score) || 0} onChange={(event) => updateFilter('score')(event.target.value === '0' ? '' : event.target.value)} /></label>
-        <button className="clear-filters" type="button" onClick={() => dispatch(resetLibraryFilters())}><X /> Limpiar</button>
+        <button className="clear-filters" type="button" onClick={() => dispatch(resetLibraryAdvancedFilters())}><X /> Limpiar filtros</button>
       </motion.div>
       <div className="library-filter-summary"><span><b>{filtered.length}</b> {filtered.length === 1 ? 'título' : 'títulos'}</span>{activeFilters.length > 0 && <div className="active-filter-chips" aria-label="Filtros activos">{activeFilters.map((filter) => <button type="button" key={`${filter.key}-${filter.value || filter.label}`} onClick={() => removeFilter(filter)}>{filter.label}<X /></button>)}<button className="clear-all-filter-chip" type="button" onClick={() => dispatch(resetLibraryFilters())}>Limpiar todo</button></div>}</div>
       <div className="filter-row">{statuses.map(([value, label]) => <button key={value} className={trackingStatus === value ? 'active' : ''} onClick={() => dispatch(setLibraryTrackingStatus(value))}>{label}</button>)}</div>

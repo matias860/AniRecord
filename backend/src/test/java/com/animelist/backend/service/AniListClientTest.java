@@ -241,6 +241,32 @@ class AniListClientTest {
         });
     }
 
+    @Test
+    void similarMediaExcludesExtendedFranchiseWithoutRejectingUnrelatedTitles() throws Exception {
+        AtomicReference<String> requestBody = new AtomicReference<>();
+        String response = """
+                {"data":{"Media":{
+                  "id":1,"type":"ANIME","title":{"romaji":"Dragon Ball Super: Beerus"},"genres":["Action"],"tags":[],
+                  "relations":{"edges":[
+                    {"node":{"id":2,"relations":{"edges":[{"node":{"id":3}},{"node":{"id":4}}]}}}
+                  ]},
+                  "recommendations":{"nodes":[
+                    {"rating":130,"mediaRecommendation":{"id":3,"type":"ANIME","format":"TV","isAdult":false,"title":{"romaji":"Dragon Ball Z"},"coverImage":{},"genres":["Action"],"tags":[],"relations":{"edges":[]}}},
+                    {"rating":120,"mediaRecommendation":{"id":5,"type":"ANIME","format":"TV","isAdult":false,"title":{"romaji":"A separate title"},"coverImage":{},"genres":["Action"],"tags":[],"relations":{"edges":[{"node":{"id":2}}]}}},
+                    {"rating":110,"mediaRecommendation":{"id":6,"type":"ANIME","format":"TV","isAdult":false,"title":{"romaji":"Dragon Ball Heroes"},"coverImage":{},"genres":["Action"],"tags":[],"relations":{"edges":[]}}},
+                    {"rating":90,"mediaRecommendation":{"id":7,"type":"ANIME","format":"TV","isAdult":false,"title":{"romaji":"Blue Dragon"},"coverImage":{"large":"blue-dragon.jpg"},"genres":["Action"],"startDate":{"year":2007},"episodes":51,"status":"FINISHED","tags":[],"relations":{"edges":[]}}}
+                  ]}
+                }}}
+                """;
+
+        withResponse(response, requestBody, client -> {
+            var results = client.getSimilarMedia(1, false);
+            assertEquals(1, results.size());
+            assertEquals("Blue Dragon", results.get(0).media().title());
+            assertTrue(requestBody.get().contains("relations { edges { node { id } } }"));
+        });
+    }
+
     private static void withResponse(String responseBody, ThrowingConsumer<AniListClient> assertion) throws Exception {
         withResponse(responseBody, new AtomicReference<>(), assertion);
     }

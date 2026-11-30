@@ -85,6 +85,10 @@ const librarySlice = createSlice({
       state.filters.search = ''; state.filters.year = ''; state.filters.season = ''
       state.filters.genre = []; state.filters.country = ''; state.filters.format = ''; state.filters.releaseStatus = ''; state.filters.score = ''
     },
+    resetLibraryAdvancedFilters: (state) => {
+      state.filters.year = ''; state.filters.season = ''; state.filters.genre = []
+      state.filters.country = ''; state.filters.format = ''; state.filters.releaseStatus = ''; state.filters.score = ''
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -164,5 +168,5 @@ const librarySlice = createSlice({
   },
 })
 
-export const { resetLibraryFilters, setLibraryFilter, setLibraryMediaType, setLibraryTrackingStatus } = librarySlice.actions
+export const { resetLibraryAdvancedFilters, resetLibraryFilters, setLibraryFilter, setLibraryMediaType, setLibraryTrackingStatus } = librarySlice.actions
 export default librarySlice.reducer

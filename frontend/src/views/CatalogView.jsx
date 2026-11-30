@@ -1,6 +1,6 @@
 import { formatsFor } from '../lib/mediaFormats.js'
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Clapperboard, House, Search, SlidersHorizontal, WifiOff, X } from 'lucide-react'
+import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Clapperboard, House, SlidersHorizontal, WifiOff, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useDispatch, useSelector } from 'react-redux'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -10,6 +10,7 @@ import PageState from '../components/common/PageState.jsx'
 import StyledSelect from '../components/common/StyledSelect.jsx'
 import GenreMultiSelect from '../components/common/GenreMultiSelect.jsx'
 import MediaTypeSwitch from '../components/common/MediaTypeSwitch.jsx'
+import FilterSearchField from '../components/common/FilterSearchField.jsx'
 import { fetchLibrary } from '../features/library/librarySlice.js'
 import { catalogRequestFilters, emptyCatalogFilters, filtersFromSearchParams, normalizeCatalogFilters, searchParamsFromFilters } from '../lib/catalogFilters.js'
 import { useGetCatalogCategoriesQuery, useGetCatalogQuery } from '../api/anirecordApi.js'
@@ -20,6 +21,7 @@ const statuses = [['RELEASING', 'En emisión'], ['FINISHED', 'Finalizado'], ['NO
 const maximumCatalogYear = new Date().getFullYear() + 3
 const years = Array.from({ length: maximumCatalogYear - 1939 }, (_, index) => maximumCatalogYear - index)
 const emptyCatalogItems = []
+const filtersInitiallyOpen = () => typeof window === 'undefined' || !window.matchMedia('(max-width: 700px)').matches
 export default function CatalogView() {
   const { mediaType } = useParams()
   const navigate = useNavigate()
@@ -29,7 +31,7 @@ export default function CatalogView() {
   const libraryStatus = useSelector((state) => state.library.status)
   const authenticated = useSelector((state) => state.auth.authenticated)
   const adultContentMode = useSelector((state) => state.profile.adultContentMode)
-  const [filtersOpen, setFiltersOpen] = useState(true)
+  const [filtersOpen, setFiltersOpen] = useState(filtersInitiallyOpen)
   const type = mediaType?.toLowerCase() === 'anime' ? 'ANIME' : mediaType?.toLowerCase() === 'manga' ? 'MANGA' : null
   const rawSearchParams = searchParams.toString()
   const filters = useMemo(() => filtersFromSearchParams(new URLSearchParams(rawSearchParams), type), [rawSearchParams, type])
@@ -47,6 +49,8 @@ export default function CatalogView() {
   const categories = categoriesQuery.data ?? { genres: [], tags: [] }
   const unavailable = Boolean(catalogQuery.error?.data?.unavailable || categoriesQuery.error?.data?.unavailable)
   const catalogError = catalogQuery.error?.data?.message
+  const activeAdvancedFilterCount = [filters.year, filters.season, filters.country, filters.format, filters.status,
+    filters.sort !== emptyCatalogFilters.sort ? filters.sort : '', ...filters.genre, ...filters.tag].filter(Boolean).length
 
   const setFilters = (update) => {
     const nextFilters = typeof update === 'function' ? update(filters) : update
@@ -109,12 +113,12 @@ export default function CatalogView() {
 
   return (
     <>
-      <div className="catalog-heading"><div><Link className="catalog-back" to="/catalogo"><ArrowLeft /> Elegir otro catálogo</Link><span className="eyebrow">Catálogo de {type === 'ANIME' ? 'anime' : 'manga'}</span><h1>{type === 'ANIME' ? 'Anime' : 'Manga'}</h1><p>Explora AniList y encuentra tu próxima historia.</p></div><div className="catalog-heading-actions"><MediaTypeSwitch value={type} onChange={(nextType) => navigateToMediaType(navigate, nextType, { ...filters, search: searchDraft })} ariaLabel="Cambiar tipo de catálogo" />{!unavailable && <button className="filter-toggle" aria-expanded={filtersOpen} aria-controls="catalog-filters" onClick={() => setFiltersOpen((open) => !open)}><SlidersHorizontal /> Filtros</button>}</div></div>
+      <div className="catalog-heading"><div><Link className="catalog-back" to="/catalogo"><ArrowLeft /> Elegir otro catálogo</Link><span className="eyebrow">Catálogo de {type === 'ANIME' ? 'anime' : 'manga'}</span><h1>{type === 'ANIME' ? 'Anime' : 'Manga'}</h1><p>Explora AniList y encuentra tu próxima historia.</p></div><div className="catalog-heading-actions"><MediaTypeSwitch value={type} onChange={(nextType) => navigateToMediaType(navigate, nextType, { ...filters, search: searchDraft })} ariaLabel="Cambiar tipo de catálogo" />{!unavailable && <FilterSearchField className="catalog-search catalog-mobile-search mobile-filter-search" label="Buscar títulos en el catálogo" value={searchDraft} maxLength={100} onChange={updateSearchDraft} />}{!unavailable && <button className="filter-toggle" aria-expanded={filtersOpen} aria-controls="catalog-filters" onClick={() => setFiltersOpen((open) => !open)}><SlidersHorizontal /> Filtros{activeAdvancedFilterCount ? <span className="filter-count">{activeAdvancedFilterCount}</span> : null}</button>}</div></div>
 
       <AnimatePresence mode="wait" initial={false}><motion.div className="catalog-type-content" key={type} initial={{ opacity: 0, x: type === 'ANIME' ? -18 : 18 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: type === 'ANIME' ? 18 : -18 }} transition={{ duration: .26, ease: 'easeOut' }}>
       {unavailable ? <AniListUnavailable /> : <>
       <form id="catalog-filters" className={`catalog-filters ${filtersOpen ? 'open' : ''}`} data-media-type={type.toLowerCase()} onSubmit={(event) => event.preventDefault()}>
-        <CatalogSearch value={searchDraft} onChange={updateSearchDraft} />
+        <FilterSearchField className="catalog-search desktop-filter-search" label="Buscar títulos en el catálogo" value={searchDraft} maxLength={100} onChange={updateSearchDraft} />
         <StyledSelect className="catalog-filter-year" ariaLabel="Año" fieldLabel="Año" value={filters.year} onChange={update('year')} options={[{ value: '', label: 'Todos' }, ...years.map((year) => ({ value: String(year), label: String(year) }))]} />
         {type === 'ANIME' && <StyledSelect className="catalog-filter-season" ariaLabel="Temporada" fieldLabel="Temporada" value={filters.season} onChange={update('season')} options={[{ value: '', label: 'Todas' }, ...seasons.map(([value, label]) => ({ value, label }))]} />}
         <GenreMultiSelect className="catalog-filter-categories" genres={categories.genres} tags={categories.tags} value={{ genre: filters.genre, tag: filters.tag }} onChange={({ genre, tag }) => setFilters((current) => ({ ...current, genre, tag }))} />
@@ -138,10 +142,6 @@ function navigateToMediaType(navigate, nextType, filters) {
   const nextFilters = normalizeCatalogFilters({ ...filters, format: '', country: '', season: '' }, nextType)
   const params = searchParamsFromFilters(nextFilters).toString()
   navigate(`/catalogo/${nextType.toLowerCase()}${params ? `?${params}` : ''}`)
-}
-
-function CatalogSearch({ value, onChange }) {
-  return <label className="catalog-search" data-field-label="Buscar"><Search /><input aria-label="Buscar títulos en el catálogo" value={value} maxLength={100} onChange={(event) => onChange(event.target.value)} placeholder="Título..." /></label>
 }
 
 function AniListUnavailable() {

@@ -240,7 +240,14 @@ public class AniListClient {
                 title { romaji english native }
                 genres
                 tags { name rank isMediaSpoiler }
-                relations { edges { node { id } } }
+                relations {
+                  edges {
+                    node {
+                      id
+                      relations { edges { node { id } } }
+                    }
+                  }
+                }
                 recommendations(page: 1, perPage: 25, sort: RATING_DESC) {
                   nodes {
                     rating
@@ -632,10 +639,8 @@ public class AniListClient {
         Map<String, Object> source = asMap(execute(SIMILAR_MEDIA_QUERY, Map.of("id", anilistId)).get("Media"));
         if (source.isEmpty()) throw new AniListClientException("AniList no encontró la obra solicitada");
         MediaType sourceType = enumValue(MediaType.class, asString(source.get("type")));
-        String sourceTitle = selectTitle(asMap(source.get("title")));
-        java.util.Set<Integer> relatedIds = asList(asMap(source.get("relations")).get("edges")).stream()
-                .map(this::asMap).map(edge -> asInteger(asMap(edge.get("node")).get("id")))
-                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        Map<String, Object> sourceTitles = asMap(source.get("title"));
+        java.util.Set<Integer> franchiseIds = collectFranchiseIds(source, anilistId);
         java.util.Set<String> sourceGenres = asList(source.get("genres")).stream().map(String::valueOf)
                 .map(value -> value.toLowerCase(java.util.Locale.ROOT)).collect(java.util.stream.Collectors.toSet());
         java.util.Map<String, Integer> sourceTags = asList(source.get("tags")).stream().map(this::asMap)
@@ -651,9 +656,9 @@ public class AniListClient {
                 .filter(candidate -> !candidate.media().isEmpty())
                 .filter(candidate -> includeAdult || !Boolean.TRUE.equals(candidate.media().get("isAdult")))
                 .filter(candidate -> enumValue(MediaType.class, asString(candidate.media().get("type"))) == sourceType)
-                .filter(candidate -> !relatedIds.contains(asInteger(candidate.media().get("id"))))
-                .filter(candidate -> !candidateLinksTo(candidate.media(), anilistId))
-                .filter(candidate -> !sameFranchiseTitle(sourceTitle, selectTitle(asMap(candidate.media().get("title")))))
+                .filter(candidate -> !franchiseIds.contains(asInteger(candidate.media().get("id"))))
+                .filter(candidate -> !candidateLinksTo(candidate.media(), franchiseIds))
+                .filter(candidate -> !sameFranchiseTitle(sourceTitles, asMap(candidate.media().get("title"))))
                 .map(candidate -> toSimilarResponse(candidate, sourceGenres, sourceTags))
                 .sorted(java.util.Comparator
                         .comparingInt(SimilarScored::score).reversed()
@@ -685,16 +690,51 @@ public class AniListClient {
         return new SimilarScored(new SimilarMediaResponse(media, reason, votes), votes + overlap);
     }
 
-    private boolean candidateLinksTo(Map<String, Object> candidate, Integer sourceId) {
-        return asList(asMap(candidate.get("relations")).get("edges")).stream().map(this::asMap)
-                .map(edge -> asInteger(asMap(edge.get("node")).get("id")))
-                .anyMatch(sourceId::equals);
+    private java.util.Set<Integer> collectFranchiseIds(Map<String, Object> source, Integer sourceId) {
+        java.util.Set<Integer> ids = new java.util.HashSet<>();
+        ids.add(sourceId);
+        for (Object edgeValue : asList(asMap(source.get("relations")).get("edges"))) {
+            Map<String, Object> relation = asMap(asMap(edgeValue).get("node"));
+            Integer relationId = asInteger(relation.get("id"));
+            if (relationId != null) ids.add(relationId);
+            asList(asMap(relation.get("relations")).get("edges")).stream()
+                    .map(this::asMap).map(edge -> asInteger(asMap(edge.get("node")).get("id")))
+                    .filter(java.util.Objects::nonNull).forEach(ids::add);
+        }
+        return ids;
     }
 
-    private boolean sameFranchiseTitle(String left, String right) {
-        String a = franchiseKey(left);
-        String b = franchiseKey(right);
-        return a.length() >= 5 && a.equals(b);
+    private boolean candidateLinksTo(Map<String, Object> candidate, java.util.Set<Integer> franchiseIds) {
+        return asList(asMap(candidate.get("relations")).get("edges")).stream().map(this::asMap)
+                .map(edge -> asInteger(asMap(edge.get("node")).get("id")))
+                .anyMatch(franchiseIds::contains);
+    }
+
+    private boolean sameFranchiseTitle(Map<String, Object> leftTitles, Map<String, Object> rightTitles) {
+        java.util.Set<String> leftKeys = titleVariants(leftTitles).stream().map(this::franchiseKey)
+                .filter(key -> key.length() >= 5).collect(java.util.stream.Collectors.toSet());
+        java.util.Set<String> rightKeys = titleVariants(rightTitles).stream().map(this::franchiseKey)
+                .filter(key -> key.length() >= 5).collect(java.util.stream.Collectors.toSet());
+        if (leftKeys.stream().anyMatch(rightKeys::contains)) return true;
+
+        java.util.Set<String> leftFamilies = leftKeys.stream().map(this::franchiseFamily)
+                .filter(key -> !key.isBlank()).collect(java.util.stream.Collectors.toSet());
+        return rightKeys.stream().map(this::franchiseFamily)
+                .anyMatch(key -> !key.isBlank() && leftFamilies.contains(key));
+    }
+
+    private java.util.List<String> titleVariants(Map<String, Object> titles) {
+        return java.util.stream.Stream.of("romaji", "english", "native")
+                .map(titles::get).map(this::asString).filter(value -> value != null && !value.isBlank()).toList();
+    }
+
+    private String franchiseFamily(String normalizedTitle) {
+        java.util.Set<String> ignored = java.util.Set.of("the", "a", "an", "and", "of", "to", "no", "wa", "ga");
+        java.util.List<String> tokens = java.util.Arrays.stream(normalizedTitle.split(" "))
+                .filter(token -> token.length() >= 2 && !ignored.contains(token)).limit(2).toList();
+        if (tokens.size() < 2) return "";
+        String family = String.join(" ", tokens);
+        return family.length() >= 8 ? family : "";
     }
 
     private String franchiseKey(String value) {
