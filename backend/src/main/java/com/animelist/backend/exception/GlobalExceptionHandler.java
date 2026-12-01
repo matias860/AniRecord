@@ -40,6 +40,16 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.CONFLICT, exception.getMessage(), Map.of());
     }
 
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<ApiErrorResponse> handleTooManyRequests(TooManyRequestsException exception) {
+        return build(HttpStatus.TOO_MANY_REQUESTS, exception.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler(org.springframework.core.task.TaskRejectedException.class)
+    public ResponseEntity<ApiErrorResponse> handleRejectedTask(org.springframework.core.task.TaskRejectedException exception) {
+        return build(HttpStatus.TOO_MANY_REQUESTS, "Hay demasiadas exportaciones en espera. Intenta nuevamente en unos segundos.", Map.of());
+    }
+
     @ExceptionHandler(AniListClientException.class)
     public ResponseEntity<ApiErrorResponse> handleAniList(AniListClientException exception) {
         return build(HttpStatus.BAD_GATEWAY, exception.getMessage(), Map.of("service", "anilist"));

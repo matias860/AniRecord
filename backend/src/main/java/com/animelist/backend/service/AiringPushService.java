@@ -129,8 +129,21 @@ public class AiringPushService {
         if (media == null || media.getNextAiringEpisode() == null || Objects.equals(media.getNextAiringEpisode(), media.getLastNotifiedEpisode())) return;
         int episode = media.getNextAiringEpisode();
         String sourceKey = "AIRING:" + media.getAnilistId() + ':' + episode;
-        for (AppUser user : library.findDistinctUsersTrackingMedia(mediaId, TRACKED)) {
-            AppNotification notification = notifications.findByUserIdAndSourceKey(user.getId(), sourceKey).orElseGet(() -> {
+        List<AppUser> users = library.findDistinctUsersTrackingMedia(mediaId, TRACKED);
+        if (users.isEmpty()) {
+            media.setLastNotifiedEpisode(episode);
+            media.setNextAiringEpisode(null);
+            media.setNextAiringAt(null);
+            mediaRepository.save(media);
+            return;
+        }
+        List<Long> userIds = users.stream().map(AppUser::getId).toList();
+        Map<Long, AppNotification> notificationByUser = notifications
+                .findByUserIdInAndSourceKeyIn(userIds, List.of(sourceKey)).stream()
+                .collect(Collectors.toMap(item -> item.getUser().getId(), Function.identity()));
+        List<AppNotification> createdNotifications = new ArrayList<>();
+        for (AppUser user : users) {
+            if (!notificationByUser.containsKey(user.getId())) {
                 AppNotification created = new AppNotification();
                 created.setUser(user);
                 created.setSourceKey(sourceKey);
@@ -145,17 +158,32 @@ public class AiringPushService {
                 created.setRead(false);
                 Instant airingAt = media.getNextAiringAt() == null ? Instant.now() : media.getNextAiringAt();
                 created.setOccurredAt(LocalDateTime.ofInstant(airingAt, ZoneOffset.UTC));
-                return notifications.save(created);
-            });
-            for (PushSubscription subscription : subscriptions.findByUserIdAndEnabledTrue(user.getId())) {
-                boolean allowed = episode == 1 ? subscription.isPremieresEnabled() : subscription.isEpisodesEnabled();
-                if (!allowed || deliveries.existsBySubscriptionIdAndNotificationId(subscription.getId(), notification.getId())) continue;
-                PushDelivery delivery = new PushDelivery();
-                delivery.setSubscription(subscription);
-                delivery.setNotification(notification);
-                deliveries.save(delivery);
+                createdNotifications.add(created);
             }
         }
+        notifications.saveAll(createdNotifications).forEach(item -> notificationByUser.put(item.getUser().getId(), item));
+
+        List<PushSubscription> activeSubscriptions = subscriptions.findByUserIdInAndEnabledTrue(userIds);
+        List<Long> subscriptionIds = activeSubscriptions.stream().map(PushSubscription::getId).toList();
+        List<Long> notificationIds = notificationByUser.values().stream().map(AppNotification::getId).toList();
+        List<PushDelivery> savedDeliveries = subscriptionIds.isEmpty() || notificationIds.isEmpty()
+                ? List.of()
+                : deliveries.findBySubscriptionIdInAndNotificationIdIn(subscriptionIds, notificationIds);
+        Set<String> existingDeliveries = savedDeliveries.stream()
+                .map(item -> item.getSubscription().getId() + ":" + item.getNotification().getId())
+                .collect(Collectors.toSet());
+        List<PushDelivery> newDeliveries = new ArrayList<>();
+        for (PushSubscription subscription : activeSubscriptions) {
+            boolean allowed = episode == 1 ? subscription.isPremieresEnabled() : subscription.isEpisodesEnabled();
+            AppNotification notification = notificationByUser.get(subscription.getUser().getId());
+            if (!allowed || notification == null
+                    || existingDeliveries.contains(subscription.getId() + ":" + notification.getId())) continue;
+            PushDelivery delivery = new PushDelivery();
+            delivery.setSubscription(subscription);
+            delivery.setNotification(notification);
+            newDeliveries.add(delivery);
+        }
+        deliveries.saveAll(newDeliveries);
         media.setLastNotifiedEpisode(episode);
         media.setNextAiringEpisode(null);
         media.setNextAiringAt(null);

@@ -143,6 +143,18 @@ class AniListImportServiceTest {
         assertEquals(1, preview.unchanged());
     }
 
+    @Test
+    void preservesAnExplicitLocalZeroScore() {
+        var local = new AniListImportService.LocalState(3, BigDecimal.ZERO, 0,
+                TrackingStatus.IN_PROGRESS, null, null);
+        var remote = new AniListImportService.LocalState(3, new BigDecimal("7.0"), 0,
+                TrackingStatus.IN_PROGRESS, null, null);
+
+        var merged = AniListImportService.merge(local, remote, 12);
+
+        assertEquals(BigDecimal.ZERO, merged.score());
+    }
+
     private static AniListLibraryItem item(int id) {
         AniListMediaResponse media = new AniListMediaResponse(id, MediaType.ANIME, "TV", "JP", "Anime " + id,
                 "Anime " + id, "cover", null, null, List.of(), null, 12, null, null, null, null,

@@ -5,6 +5,7 @@ import com.animelist.backend.entity.AppUser;
 import com.animelist.backend.enums.AccountType;
 import com.animelist.backend.enums.MediaType;
 import com.animelist.backend.exception.BusinessException;
+import com.animelist.backend.exception.TooManyRequestsException;
 import com.animelist.backend.repository.LibraryEntryRepository;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -23,8 +24,9 @@ public class AniListExportService {
     private final AniListAuthService auth;
     private final LibraryEntryRepository entries;
     private final AniListExportClient client;
-    private final Cache<UUID, Plan> plans = Caffeine.newBuilder().maximumSize(100).expireAfterWrite(Duration.ofHours(2)).build();
+    private final Cache<UUID, Plan> plans = Caffeine.newBuilder().maximumSize(100).expireAfterWrite(Duration.ofMinutes(30)).build();
     private final Object[] writeLocks = java.util.stream.IntStream.range(0, 64).mapToObj(i -> new Object()).toArray();
+    private final java.util.concurrent.Semaphore remoteOperation = new java.util.concurrent.Semaphore(1, true);
 
     public record Change(Long entryId, int anilistId, String title, String coverImage, ProgressUnit progressUnit, State before, State after) {}
     public record Preview(UUID id, String username, MediaType mediaType, Instant expiresAt, List<Change> changes, int unchanged) {}
@@ -39,7 +41,14 @@ public class AniListExportService {
     }
 
     public Preview preview(MediaType mediaType) {
-        AppUser user = connectedUser();
+        return preview(currentUser.require(), mediaType);
+    }
+
+    public Preview preview(AppUser user, MediaType mediaType) {
+        return exclusively(() -> createPreview(connectedUser(user), mediaType));
+    }
+
+    private Preview createPreview(AppUser user, MediaType mediaType) {
         String token = token(user);
         List<LibraryEntrySummaryResponse> local = entries.findSummaries(user.getId(), mediaType, null);
         Snapshot snapshot = client.read(token, user.getAnilistUserId(), mediaType);
@@ -52,12 +61,25 @@ public class AniListExportService {
         }
         UUID id = UUID.randomUUID();
         List<Change> immutable = List.copyOf(changes);
-        plans.put(id, new Plan(user.getId(), mediaType, snapshot.scoreFormat(), immutable));
-        return new Preview(id, user.getAnilistUsername(), mediaType, Instant.now().plus(Duration.ofHours(2)), immutable, local.size() - changes.size());
+        synchronized (plans) {
+            plans.asMap().entrySet().removeIf(entry -> entry.getValue().userId().equals(user.getId()));
+            plans.put(id, new Plan(user.getId(), mediaType, snapshot.scoreFormat(), immutable));
+        }
+        return new Preview(id, user.getAnilistUsername(), mediaType, Instant.now().plus(Duration.ofMinutes(30)), immutable, local.size() - changes.size());
     }
 
     public void apply(UUID planId, Long entryId) {
-        AppUser user = connectedUser();
+        apply(currentUser.require(), planId, entryId);
+    }
+
+    public void apply(AppUser user, UUID planId, Long entryId) {
+        exclusively(() -> {
+            applyEntry(connectedUser(user), planId, entryId);
+            return null;
+        });
+    }
+
+    private void applyEntry(AppUser user, UUID planId, Long entryId) {
         Plan plan = plans.getIfPresent(planId);
         if (plan == null || !plan.userId().equals(user.getId())) throw new BusinessException("La vista previa venció. Revisa los cambios de nuevo.");
         synchronized (writeLocks[Math.floorMod(user.getId().hashCode(), writeLocks.length)]) {
@@ -76,6 +98,16 @@ public class AniListExportService {
             if (change.after().equals(remoteState)) return; // An acknowledged or uncertain earlier request already succeeded.
             if (!Objects.equals(remoteState, change.before())) throw new BusinessException("La entrada cambió en AniList. Revisa los cambios de nuevo para no sobrescribirla sin confirmar.");
             client.save(token, change.anilistId(), remote == null ? null : remote.id(), change.after(), change.progressUnit());
+        }
+    }
+
+    private <T> T exclusively(java.util.function.Supplier<T> operation) {
+        if (!remoteOperation.tryAcquire())
+            throw new TooManyRequestsException("Ya hay una exportación a AniList en curso. Intenta nuevamente en unos segundos.");
+        try {
+            return operation.get();
+        } finally {
+            remoteOperation.release();
         }
     }
 
@@ -133,8 +165,7 @@ public class AniListExportService {
         return "NOVEL".equals(entry.mediaFormat()) ? ProgressUnit.VOLUMES : ProgressUnit.CHAPTERS;
     }
 
-    private AppUser connectedUser() {
-        AppUser user = currentUser.require();
+    private AppUser connectedUser(AppUser user) {
         if (user.getAccountType() != AccountType.ANILIST || user.getAnilistUserId() == null)
             throw new BusinessException("Esta función requiere una cuenta de AniRecord conectada con AniList.");
         return user;

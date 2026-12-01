@@ -84,9 +84,6 @@ public class RateLimitFilter extends OncePerRequestFilter {
         String forwarded = null;
         if (trustedCloudflareProxy(request)) {
             forwarded = request.getHeader("X-Forwarded-For");
-        } else if (request.getHeader("X-Vercel-Id") != null) {
-            forwarded = request.getHeader("X-Vercel-Forwarded-For");
-            if (forwarded == null || forwarded.isBlank()) forwarded = request.getHeader("X-Forwarded-For");
         }
         if (forwarded == null || forwarded.isBlank() || forwarded.length() > 512) return request.getRemoteAddr();
         String client = forwarded.split(",", 2)[0].trim();

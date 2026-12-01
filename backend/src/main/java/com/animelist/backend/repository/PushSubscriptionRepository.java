@@ -13,6 +13,8 @@ public interface PushSubscriptionRepository extends JpaRepository<PushSubscripti
     Optional<PushSubscription> findByEndpoint(String endpoint);
     Optional<PushSubscription> findByEndpointAndUserId(String endpoint, Long userId);
     List<PushSubscription> findByUserIdAndEnabledTrue(Long userId);
+    @EntityGraph(attributePaths = "user")
+    List<PushSubscription> findByUserIdInAndEnabledTrue(java.util.Collection<Long> userIds);
     @Modifying
     @Query("delete from PushSubscription subscription where subscription.endpoint = :endpoint and subscription.user.id = :userId")
     int deleteByEndpointAndUserId(@Param("endpoint") String endpoint, @Param("userId") Long userId);

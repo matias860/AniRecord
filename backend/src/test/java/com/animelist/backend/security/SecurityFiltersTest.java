@@ -77,13 +77,15 @@ class SecurityFiltersTest {
         assertEquals(429, last.getStatus());
     }
 
-    @Test void usesTheVercelClientAddressBeforeAdditionalProxyHops() throws Exception {
+    @Test void ignoresForgedVercelHeadersNowThatTheOriginUsesCloudflare() throws Exception {
         var filter = new RateLimitFilter("");
         MockHttpServletResponse last = null;
         for (int attempt = 0; attempt < 13; attempt++) {
             var request = new MockHttpServletRequest("POST", "/api/auth/local-login");
+            request.setRemoteAddr("192.0.2.35");
             request.addHeader("X-Vercel-Id", "gru1::abc");
-            request.addHeader("X-Forwarded-For", "198.51.100.7, 203.0.113." + attempt);
+            request.addHeader("X-Vercel-Forwarded-For", "198.51.100." + attempt);
+            request.addHeader("X-Forwarded-For", "198.51.100." + attempt);
             last = new MockHttpServletResponse();
             filter.doFilter(request, last, new MockFilterChain());
         }

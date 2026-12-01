@@ -154,6 +154,7 @@ public class LibraryService {
         }
 
         applyAutomaticRules(entry);
+        validateTrackingDates(entry);
         entry = libraryEntryRepository.save(entry);
         activityHistoryService.record(ActivityType.UPDATED, entry, previousProgress,
                 previousStatus, previousScore, previousRewatchCount);
@@ -312,6 +313,18 @@ public class LibraryService {
         } else {
             entry.setCompletedAt(null);
         }
+    }
+
+    private void validateTrackingDates(LibraryEntry entry) {
+        LocalDate today = LocalDate.now();
+        LocalDate startedAt = entry.getStartedAt();
+        LocalDate completedAt = entry.getCompletedAt();
+        if (startedAt != null && startedAt.isAfter(today))
+            throw new BusinessException("La fecha de inicio no puede estar en el futuro");
+        if (completedAt != null && completedAt.isAfter(today))
+            throw new BusinessException("La fecha de finalización no puede estar en el futuro");
+        if (startedAt != null && completedAt != null && completedAt.isBefore(startedAt))
+            throw new BusinessException("La fecha de finalización no puede ser anterior a la fecha de inicio");
     }
 
     public LibraryImportResponse importFromAniList() {

@@ -19,6 +19,7 @@ function worker(fetch) {
     NavigationRoute: class { constructor(handler) { this.handler = handler } },
     registerRoute(route) { routes.push(route) },
     StaleWhileRevalidate: class {}, CacheFirst: class {},
+    ExpirationPlugin: class {},
   }
   runInNewContext(source, context)
   return { routes, fallbacks: () => fallbacks }

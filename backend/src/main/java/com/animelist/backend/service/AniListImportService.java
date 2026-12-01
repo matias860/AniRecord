@@ -67,7 +67,7 @@ public class AniListImportService {
     private final LibraryEntryRepository entries;
     private final LibraryImportWriter writer;
     private final Cache<UUID, Plan> plans = Caffeine.newBuilder()
-            .maximumSize(4)
+            .maximumSize(100)
             .expireAfterWrite(Duration.ofMinutes(30))
             .build();
     private final Object[] writeLocks = java.util.stream.IntStream.range(0, 64).mapToObj(i -> new Object()).toArray();
@@ -110,8 +110,13 @@ public class AniListImportService {
         }
 
         UUID id = UUID.randomUUID();
-        plans.put(id, new Plan(user.getId(), external, List.copyOf(favorites),
-                List.copyOf(changedItems), Map.copyOf(before)));
+        // A new preview supersedes older plans for the same user. This keeps
+        // memory bounded per account without evicting unrelated active users.
+        synchronized (plans) {
+            plans.asMap().entrySet().removeIf(entry -> Objects.equals(entry.getValue().userId, user.getId()));
+            plans.put(id, new Plan(user.getId(), external, List.copyOf(favorites),
+                    List.copyOf(changedItems), Map.copyOf(before)));
+        }
         return new Preview(id, external.username(), Instant.now().plus(Duration.ofMinutes(30)),
                 BATCH_SIZE, unchanged, List.copyOf(changes));
     }
@@ -233,7 +238,7 @@ public class AniListImportService {
     }
 
     private static boolean hasScore(BigDecimal score) {
-        return score != null && score.signum() > 0;
+        return score != null;
     }
 
     private static int value(Integer number) {

@@ -38,6 +38,9 @@ export const incrementProgress = createAsyncThunk(
     const { data } = await apiClient.post(`/library/${id}/progress/increment`)
     return data
   },
+  {
+    condition: (id, { getState }) => !getState().library.pendingIncrements[id],
+  },
 )
 
 export const removeFromLibrary = createAsyncThunk(
@@ -114,19 +117,26 @@ const librarySlice = createSlice({
       .addCase(incrementProgress.pending, (state, action) => {
         const item = state.items.find((entry) => entry.id === action.meta.arg)
         if (!item) return
-        state.pendingIncrements[action.meta.requestId] = { id: item.id, progress: item.progress }
+        state.mutationStatus = 'loading'
+        state.error = null
+        state.pendingIncrements[item.id] = { requestId: action.meta.requestId, progress: item.progress }
         item.progress = Number(item.progress || 0) + 1
       })
       .addCase(incrementProgress.fulfilled, (state, action) => {
-        delete state.pendingIncrements[action.meta.requestId]
+        const pending = state.pendingIncrements[action.meta.arg]
+        if (!pending || pending.requestId !== action.meta.requestId) return
+        delete state.pendingIncrements[action.meta.arg]
+        state.mutationStatus = Object.keys(state.pendingIncrements).length ? 'loading' : 'succeeded'
+        replaceEntry(state, action.payload)
       })
       .addCase(incrementProgress.rejected, (state, action) => {
-        const pending = state.pendingIncrements[action.meta.requestId]
-        if (pending) {
-          const item = state.items.find((entry) => entry.id === pending.id)
-          if (item) item.progress = pending.progress
-          delete state.pendingIncrements[action.meta.requestId]
-        }
+        const pending = state.pendingIncrements[action.meta.arg]
+        if (!pending || pending.requestId !== action.meta.requestId) return
+        const item = state.items.find((entry) => entry.id === action.meta.arg)
+        if (item) item.progress = pending.progress
+        delete state.pendingIncrements[action.meta.arg]
+        state.mutationStatus = Object.keys(state.pendingIncrements).length ? 'loading' : 'failed'
+        state.error = action.error.message
       })
       .addCase(synchronizeAniListLibrary.pending, (state) => {
         state.syncStatus = 'loading'
@@ -143,7 +153,7 @@ const librarySlice = createSlice({
       })
       .addMatcher(
         (action) =>
-          [addToLibrary.pending.type, updateLibraryEntry.pending.type, incrementProgress.pending.type, removeFromLibrary.pending.type].includes(action.type),
+          [addToLibrary.pending.type, updateLibraryEntry.pending.type, removeFromLibrary.pending.type].includes(action.type),
         (state) => {
           state.mutationStatus = 'loading'
           state.error = null
@@ -151,7 +161,7 @@ const librarySlice = createSlice({
       )
       .addMatcher(
         (action) =>
-          [addToLibrary.fulfilled.type, updateLibraryEntry.fulfilled.type, incrementProgress.fulfilled.type].includes(action.type),
+          [addToLibrary.fulfilled.type, updateLibraryEntry.fulfilled.type].includes(action.type),
         (state, action) => {
           state.mutationStatus = 'succeeded'
           replaceEntry(state, action.payload)
@@ -159,7 +169,7 @@ const librarySlice = createSlice({
       )
       .addMatcher(
         (action) =>
-          [addToLibrary.rejected.type, updateLibraryEntry.rejected.type, incrementProgress.rejected.type, removeFromLibrary.rejected.type].includes(action.type),
+          [addToLibrary.rejected.type, updateLibraryEntry.rejected.type, removeFromLibrary.rejected.type].includes(action.type),
         (state, action) => {
           state.mutationStatus = 'failed'
           state.error = action.error.message

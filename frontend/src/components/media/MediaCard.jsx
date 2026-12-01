@@ -12,6 +12,7 @@ import { adultPresentation, preferredTitle } from '../../lib/contentPreferences.
 
 function MediaCard({ media, onIncrement }) {
   const { adultContentMode, titleLanguage } = useSelector((state) => state.profile)
+  const incrementPending = useSelector((state) => Boolean(state.library.pendingIncrements[media.id]))
   const [adultRevealed, setAdultRevealed] = useState(false)
   const presentation = adultRevealed ? 'show' : adultPresentation(media, adultContentMode)
   const displayTitle = preferredTitle(media, titleLanguage)
@@ -58,7 +59,7 @@ function MediaCard({ media, onIncrement }) {
               <button className="quick-add awaiting-next" disabled>{airingState.currentEpisode === 0 ? 'Esperando estreno' : `Esperando episodio ${nextProgress}`}</button>
             )}
             {canIncrement && (
-              <button className="quick-add" onClick={() => onIncrement(media.id)}><Plus size={15} /> {media.mediaType === 'ANIME' ? `Marcar episodio ${nextProgress}` : 'Marcar siguiente'}</button>
+              <button className="quick-add" disabled={incrementPending} onClick={() => onIncrement(media.id)}><Plus size={15} /> {incrementPending ? 'Guardando…' : media.mediaType === 'ANIME' ? `Marcar episodio ${nextProgress}` : 'Marcar siguiente'}</button>
             )}
           </>
         )}

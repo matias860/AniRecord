@@ -11,7 +11,10 @@ import java.util.Objects;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class LibraryImportWriter {
@@ -21,51 +24,88 @@ public class LibraryImportWriter {
     private final MediaRepository media;
     private final AppUserRepository users;
     private final PersonFavoriteRepository favorites;
+    private final TransactionTemplate transactions;
 
+    @Autowired
     public LibraryImportWriter(LibraryEntryRepository library, MediaRepository media,
+            AppUserRepository users, PersonFavoriteRepository favorites, PlatformTransactionManager transactionManager) {
+        this.library = library;
+        this.media = media;
+        this.users = users;
+        this.favorites = favorites;
+        this.transactions = new TransactionTemplate(transactionManager);
+    }
+
+    LibraryImportWriter(LibraryEntryRepository library, MediaRepository media,
             AppUserRepository users, PersonFavoriteRepository favorites) {
         this.library = library;
         this.media = media;
         this.users = users;
         this.favorites = favorites;
+        this.transactions = null;
     }
 
-    @Transactional
     public LibraryImportResponse apply(Long userId, AniListLibraryExport externalLibrary,
             List<AniListPersonFavorite> externalFavorites) {
-        AppUser profile = users.findById(userId).orElseThrow();
         int created = 0, updated = 0, anime = 0, manga = 0, characters = 0, staff = 0;
-        for (AniListLibraryItem item : externalLibrary.entries()) {
-            LibraryEntry existing = library.findByUserIdAndMediaAnilistId(userId, item.media().anilistId()).orElse(null);
-            if (existing != null) {
-                copyExternalMedia(item.media(), existing.getMedia());
-                media.save(existing.getMedia());
-                // Automatic imports only refresh public media data. Personal tracking already
-                // present in AniRecord is preserved unless the user explicitly selects a change.
-                updated++;
-            } else {
-                Media localMedia = media.findByAnilistId(item.media().anilistId()).orElseGet(Media::new);
-                copyExternalMedia(item.media(), localMedia);
-                localMedia = media.save(localMedia);
-                LibraryEntry entry = new LibraryEntry();
-                entry.setMedia(localMedia); entry.setUser(profile); entry.setProgress(item.progress());
-                entry.setPersonalScore(item.personalScore()); entry.setRewatchCount(item.rewatchCount());
-                entry.setTrackingStatus(item.trackingStatus()); entry.setStartedAt(item.startedAt());
-                entry.setCompletedAt(item.completedAt());
-                library.save(entry);
-                created++;
-            }
+        List<AniListLibraryItem> allEntries = externalLibrary.entries();
+        for (int from = 0; from < allEntries.size(); from += 50) {
+            List<AniListLibraryItem> batch = allEntries.subList(from, Math.min(from + 50, allEntries.size()));
+            BatchResult result = inTransaction(() -> applyAutomaticBatch(userId, batch));
+            created += result.created();
+            updated += result.updated();
+        }
+        for (AniListLibraryItem item : allEntries) {
             if (item.media().mediaType() == MediaType.ANIME) anime++; else manga++;
         }
-        FavoriteResult favoriteResult = mergeFavorites(profile, externalFavorites);
+        FavoriteResult favoriteResult = inTransaction(() -> completeInternal(userId, externalLibrary, externalFavorites));
         characters = favoriteResult.characters(); staff = favoriteResult.staff();
-        if (profile.getLastAniListSyncAt() == null) {
-            profile.setDisplayName(externalLibrary.username()); profile.setAvatarUrl(externalLibrary.avatarUrl());
-            profile.setBannerUrl(externalLibrary.bannerUrl());
-        }
-        profile.setLastAniListSyncAt(LocalDateTime.now()); users.save(profile);
         return new LibraryImportResponse(externalLibrary.username(), anime + manga, anime, manga, created, updated,
                 characters + staff, characters, staff);
+    }
+
+    private BatchResult applyAutomaticBatch(Long userId, List<AniListLibraryItem> items) {
+        AppUser profile = users.findById(userId).orElseThrow();
+        List<Integer> ids = items.stream().map(item -> item.media().anilistId()).distinct().toList();
+        Map<Integer, LibraryEntry> localEntries = library.findAllForUpdateByUserIdAndMediaAnilistIdIn(userId, ids).stream()
+                .collect(Collectors.toMap(entry -> entry.getMedia().getAnilistId(), entry -> entry));
+        Map<Integer, Media> localMedia = media.findAllByAnilistIdIn(ids).stream()
+                .collect(Collectors.toMap(Media::getAnilistId, item -> item));
+        List<Media> mediaToSave = new java.util.ArrayList<>();
+        List<LibraryEntry> entriesToSave = new java.util.ArrayList<>();
+        int created = 0, updated = 0;
+        for (AniListLibraryItem item : items) {
+            int id = item.media().anilistId();
+            LibraryEntry existing = localEntries.get(id);
+            Media target = existing == null ? localMedia.computeIfAbsent(id, ignored -> new Media()) : existing.getMedia();
+            copyExternalMedia(item.media(), target);
+            mediaToSave.add(target);
+            if (existing == null) {
+                LibraryEntry entry = new LibraryEntry();
+                entry.setMedia(target);
+                entry.setUser(profile);
+                copyTracking(item, entry);
+                entriesToSave.add(entry);
+                created++;
+            } else {
+                // Automatic imports refresh public media data but preserve AniRecord tracking.
+                updated++;
+            }
+        }
+        media.saveAll(mediaToSave);
+        library.saveAll(entriesToSave);
+        return new BatchResult(items.size(), created, updated);
+    }
+
+    private <T> T inTransaction(java.util.concurrent.Callable<T> work) {
+        if (transactions == null) {
+            try { return work.call(); } catch (RuntimeException exception) { throw exception; }
+            catch (Exception exception) { throw new IllegalStateException(exception); }
+        }
+        return transactions.execute(status -> {
+            try { return work.call(); } catch (RuntimeException exception) { throw exception; }
+            catch (Exception exception) { throw new IllegalStateException(exception); }
+        });
     }
 
     @Transactional
@@ -115,6 +155,11 @@ public class LibraryImportWriter {
 
     @Transactional
     public FavoriteResult complete(Long userId, AniListLibraryExport externalLibrary,
+            List<AniListPersonFavorite> externalFavorites) {
+        return completeInternal(userId, externalLibrary, externalFavorites);
+    }
+
+    private FavoriteResult completeInternal(Long userId, AniListLibraryExport externalLibrary,
             List<AniListPersonFavorite> externalFavorites) {
         AppUser profile = users.findById(userId).orElseThrow();
         FavoriteResult favoriteResult = mergeFavorites(profile, externalFavorites);

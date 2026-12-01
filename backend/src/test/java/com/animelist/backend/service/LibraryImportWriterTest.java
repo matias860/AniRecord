@@ -50,7 +50,8 @@ class LibraryImportWriterTest {
         AniListLibraryItem remote = new AniListLibraryItem(media(10, "Actualizado"), 7,
                 new BigDecimal("8.5"), 2, TrackingStatus.IN_PROGRESS, started, null);
         when(users.findById(1L)).thenReturn(Optional.of(user));
-        when(library.findByUserIdAndMediaAnilistId(1L, 10)).thenReturn(Optional.of(local));
+        when(library.findAllForUpdateByUserIdAndMediaAnilistIdIn(any(), any())).thenReturn(List.of(local));
+        when(media.findAllByAnilistIdIn(any())).thenReturn(List.of(localMedia));
         when(favorites.findAllByUserIdOrderByCreatedAtDesc(1L)).thenReturn(List.of());
 
         writer.apply(1L, new AniListLibraryExport("usuario", null, null, List.of(remote)), List.of());
@@ -59,7 +60,7 @@ class LibraryImportWriterTest {
         assertEquals(2, local.getProgress());
         assertEquals(new BigDecimal("5.0"), local.getPersonalScore());
         assertEquals(TrackingStatus.PLANNED, local.getTrackingStatus());
-        verify(media).save(localMedia);
+        verify(media).saveAll(any());
         verify(users).save(user);
     }
 

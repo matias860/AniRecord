@@ -5,9 +5,17 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { execFileSync } from 'node:child_process'
 
-const commit = process.env.VERCEL_GIT_COMMIT_SHA
-  || process.env.GITHUB_SHA
-  || execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+function resolveCommit() {
+  if (process.env.VERCEL_GIT_COMMIT_SHA) return process.env.VERCEL_GIT_COMMIT_SHA
+  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  } catch {
+    return 'development'
+  }
+}
+
+const commit = resolveCommit()
 const synchronizationPaths = [
   'backend/src/main/resources/db/migration/',
   'database/schema.sql',

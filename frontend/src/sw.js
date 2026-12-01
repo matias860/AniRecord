@@ -3,6 +3,7 @@ import { clientsClaim } from 'workbox-core'
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching'
 import { NavigationRoute, registerRoute } from 'workbox-routing'
 import { CacheFirst, StaleWhileRevalidate } from 'workbox-strategies'
+import { ExpirationPlugin } from 'workbox-expiration'
 
 clientsClaim()
 cleanupOutdatedCaches()
@@ -23,9 +24,23 @@ registerRoute(new NavigationRoute(async (options) => {
 }, { denylist: [/^\/api\//] }))
 // Navigation must take priority over the precache route, including / and /index.html.
 precacheAndRoute(self.__WB_MANIFEST)
-registerRoute(({ request, url }) => url.origin === self.location.origin && ['style', 'script'].includes(request.destination), new StaleWhileRevalidate({ cacheName: 'anirecord-static-v1' }))
-registerRoute(({ request, url }) => url.origin === self.location.origin && request.destination === 'font', new CacheFirst({ cacheName: 'anirecord-fonts-v1' }))
-registerRoute(({ request, url }) => url.origin === self.location.origin && !url.pathname.startsWith('/api/') && request.destination === 'image', new CacheFirst({ cacheName: 'anirecord-images-v1' }))
+registerRoute(({ request, url }) => url.origin === self.location.origin && ['style', 'script'].includes(request.destination), new StaleWhileRevalidate({
+  cacheName: 'anirecord-static-v2',
+  plugins: [new ExpirationPlugin({ maxEntries: 80, maxAgeSeconds: 30 * 24 * 60 * 60, purgeOnQuotaError: true })],
+}))
+registerRoute(({ request, url }) => url.origin === self.location.origin && request.destination === 'font', new CacheFirst({
+  cacheName: 'anirecord-fonts-v2',
+  plugins: [new ExpirationPlugin({ maxEntries: 16, maxAgeSeconds: 365 * 24 * 60 * 60, purgeOnQuotaError: true })],
+}))
+registerRoute(({ request, url }) => url.origin === self.location.origin && !url.pathname.startsWith('/api/') && request.destination === 'image', new CacheFirst({
+  cacheName: 'anirecord-images-v2',
+  plugins: [new ExpirationPlugin({ maxEntries: 240, maxAgeSeconds: 30 * 24 * 60 * 60, purgeOnQuotaError: true })],
+}))
+
+self.addEventListener('activate', (event) => {
+  const obsolete = new Set(['anirecord-static-v1', 'anirecord-fonts-v1', 'anirecord-images-v1'])
+  event.waitUntil(caches.keys().then((names) => Promise.all(names.filter((name) => obsolete.has(name)).map((name) => caches.delete(name)))))
+})
 
 self.addEventListener('push', (event) => {
   let data

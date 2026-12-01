@@ -48,7 +48,11 @@ public class NotificationService {
     private final AniListAuthService auth;
     private final CurrentUserService currentUser;
     private final RestClient client;
-    private final Map<Long, ReentrantLock> syncLocks = new ConcurrentHashMap<>();
+    private final Map<Long, SyncLock> syncLocks = new ConcurrentHashMap<>();
+    private static final class SyncLock {
+        private final ReentrantLock lock = new ReentrantLock();
+        private int references;
+    }
     @Autowired
     public NotificationService(AppNotificationRepository repository, AppUserRepository users, AniListAuthService auth, CurrentUserService currentUser) {
         this(repository, users, auth, currentUser, notificationClient());
@@ -139,12 +143,20 @@ public class NotificationService {
     }
 
     private int withSyncLock(Long userId, java.util.function.IntSupplier action) {
-        ReentrantLock lock = syncLocks.computeIfAbsent(userId, ignored -> new ReentrantLock());
-        lock.lock();
+        SyncLock holder = syncLocks.compute(userId, (ignored, current) -> {
+            SyncLock selected = current == null ? new SyncLock() : current;
+            selected.references++;
+            return selected;
+        });
+        holder.lock.lock();
         try {
             return action.getAsInt();
         } finally {
-            lock.unlock();
+            holder.lock.unlock();
+            syncLocks.computeIfPresent(userId, (ignored, current) -> {
+                current.references--;
+                return current.references == 0 ? null : current;
+            });
         }
     }
 

@@ -5,6 +5,7 @@ import com.animelist.backend.entity.AppUser;
 import com.animelist.backend.entity.PushSubscription;
 import com.animelist.backend.exception.BusinessException;
 import com.animelist.backend.repository.PushSubscriptionRepository;
+import com.animelist.backend.repository.PushDeliveryRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
 import java.util.Base64;
@@ -18,13 +19,15 @@ public class PushSubscriptionService {
     private static final Set<String> PUSH_HOSTS = Set.of(
             "fcm.googleapis.com", "updates.push.services.mozilla.com", "push.services.mozilla.com", "web.push.apple.com");
     private final PushSubscriptionRepository subscriptions;
+    private final PushDeliveryRepository deliveries;
     private final CurrentUserService currentUser;
     private final HttpServletRequest request;
     private final String publicKey;
 
-    public PushSubscriptionService(PushSubscriptionRepository subscriptions, CurrentUserService currentUser,
+    public PushSubscriptionService(PushSubscriptionRepository subscriptions, PushDeliveryRepository deliveries, CurrentUserService currentUser,
             HttpServletRequest request, @Value("${app.web-push.public-key:}") String publicKey) {
         this.subscriptions = subscriptions;
+        this.deliveries = deliveries;
         this.currentUser = currentUser;
         this.request = request;
         this.publicKey = publicKey == null ? "" : publicKey.trim();
@@ -41,9 +44,13 @@ public class PushSubscriptionService {
         validate(input);
         AppUser user = currentUser.require();
         PushSubscription subscription = subscriptions.findByEndpoint(input.endpoint()).orElseGet(PushSubscription::new);
-        if (subscription.getId() != null && !subscription.getUser().getId().equals(user.getId())
-                && (!subscription.getP256dhKey().equals(input.keys().p256dh()) || !subscription.getAuthKey().equals(input.keys().auth()))) {
-            throw new BusinessException("La suscripción no coincide con este dispositivo.");
+        if (subscription.getId() != null && !subscription.getUser().getId().equals(user.getId())) {
+            if (!subscription.getP256dhKey().equals(input.keys().p256dh()) || !subscription.getAuthKey().equals(input.keys().auth())) {
+                throw new BusinessException("La suscripción no coincide con este dispositivo.");
+            }
+            // The browser may reuse an endpoint after a different AniRecord user signs in.
+            // No delivery created for the former owner may survive that transfer.
+            deliveries.deleteBySubscriptionId(subscription.getId());
         }
         subscription.setUser(user);
         subscription.setEndpoint(input.endpoint());

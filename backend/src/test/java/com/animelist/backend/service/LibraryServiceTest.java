@@ -210,6 +210,27 @@ class LibraryServiceTest {
     }
 
     @Test
+    void rejectsTrackingDatesInTheFuture() {
+        LibraryEntry entry = entry(4, 12, TrackingStatus.IN_PROGRESS);
+        mockEntry(1L, entry);
+        UpdateLibraryEntryRequest request = new UpdateLibraryEntryRequest(
+                null, null, null, null, LocalDate.now().plusDays(1), null, null);
+
+        assertThrows(BusinessException.class, () -> libraryService.update(1L, request));
+    }
+
+    @Test
+    void rejectsCompletionBeforeTheStartDate() {
+        LibraryEntry entry = entry(4, 12, TrackingStatus.IN_PROGRESS);
+        mockEntry(1L, entry);
+        UpdateLibraryEntryRequest request = new UpdateLibraryEntryRequest(
+                null, null, null, TrackingStatus.COMPLETED,
+                LocalDate.of(2026, 10, 10), LocalDate.of(2026, 10, 1), null);
+
+        assertThrows(BusinessException.class, () -> libraryService.update(1L, request));
+    }
+
+    @Test
     void deletingAnEntryUsesTheSameWriteLockAsProgressChanges() {
         LibraryEntry entry = entry(5, 12, TrackingStatus.IN_PROGRESS);
         mockEntry(1L, entry);

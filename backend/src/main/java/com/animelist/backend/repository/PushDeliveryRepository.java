@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface PushDeliveryRepository extends JpaRepository<PushDelivery, Long> {
+    int deleteBySubscriptionId(Long subscriptionId);
     boolean existsBySubscriptionIdAndNotificationId(Long subscriptionId, Long notificationId);
     List<PushDelivery> findBySubscriptionIdInAndNotificationIdIn(
             List<Long> subscriptionIds, List<Long> notificationIds);
@@ -41,7 +42,7 @@ public interface PushDeliveryRepository extends JpaRepository<PushDelivery, Long
             @Param("retryBefore") java.time.Instant retryBefore,
             @Param("staleBefore") java.time.Instant staleBefore);
 
-    @EntityGraph(attributePaths = {"subscription", "notification"})
+    @EntityGraph(attributePaths = {"subscription", "subscription.user", "notification", "notification.user"})
     @Query("select delivery from PushDelivery delivery where delivery.id in :ids")
     List<PushDelivery> findClaimedWithDetails(@Param("ids") List<Long> ids);
 }

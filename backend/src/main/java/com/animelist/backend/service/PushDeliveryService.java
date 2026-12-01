@@ -85,8 +85,13 @@ public class PushDeliveryService {
             finish(delivery, "SKIPPED", "Suscripción inactiva");
             return;
         }
+        var notification = delivery.getNotification();
+        if (notification == null || notification.getUser() == null || subscription.getUser() == null
+                || !notification.getUser().getId().equals(subscription.getUser().getId())) {
+            finish(delivery, "SKIPPED", "La suscripción cambió de propietario");
+            return;
+        }
         try {
-            var notification = delivery.getNotification();
             Map<String, Object> message = new LinkedHashMap<>();
             message.put("title", pushTitle(notification.getNotificationType(), notification.getEpisode()));
             message.put("body", notification.getMessage());
