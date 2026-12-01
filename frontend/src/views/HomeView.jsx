@@ -103,7 +103,7 @@ export default function HomeView() {
   const home = useSelector((state) => state.home)
   const recommendations = useSelector((state) => state.recommendations)
   const topNine = useSelector((state) => state.topNine)
-  const topNineViewerKey = auth.authenticated ? `user:${auth.userId}` : 'guest'
+  const topNineViewerKey = auth.authenticated && auth.userId != null ? `user:${auth.userId}` : 'guest'
   const [recommendationModal, setRecommendationModal] = useState(false)
   const [topNineOpen, setTopNineOpen] = useState(false)
   const [customizeOpen, setCustomizeOpen] = useState(false)
