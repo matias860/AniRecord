@@ -103,6 +103,7 @@ export default function HomeView() {
   const home = useSelector((state) => state.home)
   const recommendations = useSelector((state) => state.recommendations)
   const topNine = useSelector((state) => state.topNine)
+  const topNineViewerKey = auth.authenticated ? `user:${auth.userId}` : 'guest'
   const [recommendationModal, setRecommendationModal] = useState(false)
   const [topNineOpen, setTopNineOpen] = useState(false)
   const [customizeOpen, setCustomizeOpen] = useState(false)
@@ -206,8 +207,10 @@ export default function HomeView() {
   }, [communityReady, dispatch, recommendations.status])
 
   useEffect(() => {
-    if (communityReady && topNine.status === 'idle') dispatch(fetchCurrentTopNine())
-  }, [communityReady, dispatch, topNine.status])
+    if (communityReady && auth.status === 'succeeded') {
+      dispatch(fetchCurrentTopNine({ viewerKey: topNineViewerKey }))
+    }
+  }, [auth.status, communityReady, dispatch, topNineViewerKey])
 
   useEffect(() => {
     if (seasonSectionReady && !home.seasonCache[selectedSeasonKey] && !home.seasonErrors[selectedSeasonKey] && home.seasonStatus !== 'loading') {
