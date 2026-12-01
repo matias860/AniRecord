@@ -18,6 +18,7 @@ export default function TopNinePicker({ anchor, entries, pending, onPending, onC
     || entry.romajiTitle?.toLocaleLowerCase('es').includes(query)), [entries, query])
   const visible = filtered.slice(0, visibleCount)
   const hasMore = visibleCount < filtered.length
+  const positioned = position !== null
 
   useEffect(() => {
     const root = gridRef.current
@@ -28,7 +29,7 @@ export default function TopNinePicker({ anchor, entries, pending, onPending, onC
     }, { root, rootMargin: '260px 0px' })
     observer.observe(target)
     return () => observer.disconnect()
-  }, [filtered.length, hasMore, visibleCount])
+  }, [filtered.length, hasMore, positioned, visibleCount])
 
   useLayoutEffect(() => {
     const place = () => {
